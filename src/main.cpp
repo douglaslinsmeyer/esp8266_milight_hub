@@ -7,6 +7,7 @@
 #include <IntParsing.h>
 #include <LinkedList.h>
 #include <LEDStatus.h>
+#include <StatusIndicators.h>
 #include <GroupStateStore.h>
 #include <MiLightRadioConfig.h>
 #include <MiLightRemoteConfig.h>
@@ -48,8 +49,23 @@ WiFiManagerParameter* wifiStaticIPGateway = NULL;
 WiFiManagerParameter* wifiMode = NULL;
 
 static LEDStatus *ledStatus;
+#ifdef ESP32
+static StatusIndicators statusIndicators;
+#endif
 
 Settings settings;
+
+// The single-LED pin, moved to the dev board's own LED if it would clash with
+// the carrier v5 indicators.
+int8_t effectiveLedPin() {
+#ifdef ESP32
+  if (settings.carrierV5Indicators && StatusIndicators::usesPin(abs(settings.ledPin))) {
+    return -2;
+  }
+#endif
+  return settings.ledPin;
+}
+
 LightHub::Registry lightHubRegistry;
 
 MiLightClient* milightClient = NULL;
@@ -121,6 +137,9 @@ void onPacketSentHandler(uint8_t* packet, const MiLightRemoteConfig& config) {
 
   // set LED mode for a packet movement
   ledStatus->oneshot(settings.ledModePacket, settings.ledModePacketCount);
+#ifdef ESP32
+  statusIndicators.onRfPacket();
+#endif
 
   if (bulbId == DEFAULT_BULB_ID) {
     Serial.println(F("Skipping packet handler because packet was not decoded"));
@@ -299,9 +318,12 @@ void applySettings() {
 
   // update LED pin and operating mode
   if (ledStatus) {
-    ledStatus->changePin(settings.ledPin);
+    ledStatus->changePin(effectiveLedPin());
     ledStatus->continuous(settings.ledModeOperating);
   }
+#ifdef ESP32
+  statusIndicators.setEnabled(settings.carrierV5Indicators);
+#endif
 
   WiFi.hostname(settings.hostname);
 #ifdef ESP8266
@@ -440,6 +462,10 @@ void postConnectSetup() {
 
   initMilightUdpServers();
 
+#ifdef ESP32
+  statusIndicators.setPhase(Indicators::Phase::RUNNING);
+#endif
+
   Serial.printf_P(PSTR("Setup complete (version %s)\n"), QUOTE(MILIGHT_HUB_VERSION));
 }
 
@@ -465,7 +491,7 @@ void setup() {
   applySettings();
 
   // set up the LED status for wifi configuration
-  ledStatus = new LEDStatus(settings.ledPin);
+  ledStatus = new LEDStatus(effectiveLedPin());
   ledStatus->continuous(settings.ledModeWifiConfig);
 
   // start up the wifi manager
@@ -546,6 +572,11 @@ void setup() {
 
     postConnectSetup();
   }
+#ifdef ESP32
+  else {
+    statusIndicators.setPhase(Indicators::Phase::SETUP_PORTAL);
+  }
+#endif
 }
 
 size_t i = 0;
@@ -553,6 +584,10 @@ size_t i = 0;
 void loop() {
   // update LED with status
   ledStatus->handle();
+
+#ifdef ESP32
+  statusIndicators.setMqtt(mqttClient != NULL, mqttClient != NULL && mqttClient->isConnected());
+#endif
 
   if (shouldRestart()) {
     Serial.println(F("Auto-restart triggered. Restarting..."));

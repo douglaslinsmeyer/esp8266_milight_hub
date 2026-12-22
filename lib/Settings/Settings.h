@@ -100,6 +100,7 @@ namespace SettingsKeys {
   static const char CSN_PIN[] PROGMEM = "csn_pin";
   static const char RESET_PIN[] PROGMEM = "reset_pin";
   static const char LED_PIN[] PROGMEM = "led_pin";
+  static const char CARRIER_V5_INDICATORS[] PROGMEM = "carrier_v5_indicators";
   static const char PACKET_REPEATS[] PROGMEM = "packet_repeats";
   static const char HTTP_REPEAT_FACTOR[] PROGMEM = "http_repeat_factor";
   static const char AUTO_RESTART_PERIOD[] PROGMEM = "auto_restart_period";
@@ -155,6 +156,7 @@ public:
     csnPin(CSN_DEFAULT_PIN),
     resetPin(0),
     ledPin(-2),
+    carrierV5Indicators(false),
     radioInterfaceType(nRF24),
     packetRepeats(50),
     httpRepeatFactor(1),
@@ -224,6 +226,7 @@ public:
   uint8_t csnPin;
   uint8_t resetPin;
   int8_t ledPin;
+  bool carrierV5Indicators;  // three front lights on carrier board v5 (ESP32 only)
   RadioInterfaceType radioInterfaceType;
   size_t packetRepeats;
   size_t httpRepeatFactor;

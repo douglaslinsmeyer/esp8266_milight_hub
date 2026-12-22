@@ -79,6 +79,7 @@ void Settings::patch(JsonObject parsedSettings) {
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::CSN_PIN), csnPin);
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::RESET_PIN), resetPin);
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::LED_PIN), ledPin);
+  this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::CARRIER_V5_INDICATORS), carrierV5Indicators);
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::PACKET_REPEATS), packetRepeats);
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::HTTP_REPEAT_FACTOR), httpRepeatFactor);
   this->setIfPresent(parsedSettings, FPSTR(SettingsKeys::AUTO_RESTART_PERIOD), _autoRestartPeriod);
@@ -318,6 +319,7 @@ void Settings::serialize(Print& stream, const bool prettyPrint) const {
   root[FPSTR(SettingsKeys::CSN_PIN)] = this->csnPin;
   root[FPSTR(SettingsKeys::RESET_PIN)] = this->resetPin;
   root[FPSTR(SettingsKeys::LED_PIN)] = this->ledPin;
+  root[FPSTR(SettingsKeys::CARRIER_V5_INDICATORS)] = this->carrierV5Indicators;
   root[FPSTR(SettingsKeys::RADIO_INTERFACE_TYPE)] = typeToString(this->radioInterfaceType);
   root[FPSTR(SettingsKeys::PACKET_REPEATS)] = this->packetRepeats;
   root[FPSTR(SettingsKeys::HTTP_REPEAT_FACTOR)] = this->httpRepeatFactor;

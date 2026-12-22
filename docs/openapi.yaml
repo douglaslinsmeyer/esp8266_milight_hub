@@ -1184,6 +1184,10 @@ components:
           type: integer
           description: Pin to control for status LED.  Set to a negative value to invert on/off status.
           default: -2
+        carrier_v5_indicators:
+          type: boolean
+          description: Drive the three front lights of carrier board v5 (state GPIO25/33/32, link GPIO26, RF GPIO16, active low). ESP32 only.
+          default: false
         packet_repeats:
           type: integer
           description: Number of times to resend the same 2.4 GHz milight packet when a command is sent.
