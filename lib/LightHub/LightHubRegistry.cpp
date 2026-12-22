@@ -9,6 +9,8 @@ const char* resultToString(Result r) {
     case Result::INVALID_NAME: return "invalid name";
     case Result::NOT_FOUND: return "not found";
     case Result::INVALID_KIND: return "invalid kind";
+    case Result::INVALID_ADDRESS: return "not an adoptable remote zone";
+    case Result::ALREADY_ADOPTED: return "zone already adopted";
     default: return "unknown error";
   }
 }
@@ -67,6 +69,36 @@ Result Registry::createFixture(const char* name, Kind kind, Fixture** out) {
   f.deviceId = allocateDeviceId();
   f.group = fixtureGroup(kind);
   f.status = FixtureStatus::UNPAIRED;
+  if (out) *out = &f;
+  return Result::OK;
+}
+
+// Only single zones (1-8) of an 8-zone remote, below the hub's own ID range.
+// Group 0 is excluded: it would address every light on the remote at once.
+bool Registry::isAdoptableAddress(Kind kind, uint16_t deviceId, uint8_t group) {
+  return kind == Kind::RGB_CCT
+    && deviceId > 0 && deviceId < HUB_DEVICE_ID_FLOOR
+    && group >= 1 && group <= 8;
+}
+
+Result Registry::adoptFixture(const char* name, Kind kind, uint16_t deviceId, uint8_t group, Fixture** out) {
+  if (!isValidSlug(name)) return Result::INVALID_NAME;
+  if (kind == Kind::UNKNOWN) return Result::INVALID_KIND;
+  if (!isAdoptableAddress(kind, deviceId, group)) return Result::INVALID_ADDRESS;
+  for (const auto& f : fixtureList) {
+    if (f.deviceId == deviceId && f.group == group) return Result::ALREADY_ADOPTED;
+  }
+  if (fixtureNameInUse(name)) return Result::NAME_TAKEN;
+
+  fixtureList.emplace_back();
+  Fixture& f = fixtureList.back();
+  f.id = nextFixtureId++;
+  copyStr(f.name, name, MAX_NAME_LEN);
+  f.kind = kind;
+  f.deviceId = deviceId;
+  f.group = group;
+  f.status = FixtureStatus::PAIRED;
+  f.external = true;
   if (out) *out = &f;
   return Result::OK;
 }
@@ -216,6 +248,7 @@ void Registry::toJson(JsonDocument& doc) const {
     jf["device_id"] = f.deviceId;
     jf["group"] = f.group;
     jf["status"] = (f.status == FixtureStatus::PAIRED) ? "paired" : "unpaired";
+    if (f.external) jf["external"] = true;
   }
 
   JsonArray groups = doc.createNestedArray("groups");
@@ -258,14 +291,19 @@ bool Registry::fromJson(JsonVariantConst src) {
     f.group = jf["group"] | fixtureGroup(f.kind);
     const char* status = jf["status"] | "unpaired";
     f.status = (strcmp(status, "paired") == 0) ? FixtureStatus::PAIRED : FixtureStatus::UNPAIRED;
+    f.external = jf["external"] | false;
     if (f.id >= nextFixtureId) nextFixtureId = f.id + 1;
     if (f.deviceId >= HUB_DEVICE_ID_FLOOR && f.deviceId >= nextDeviceIdCounter) {
       nextDeviceIdCounter = f.deviceId + 1;
     }
     // a hand-restored/corrupt registry could carry a device_id below the hub's
     // reserved-address floor (e.g. the production device address); never load
-    // such a fixture, or RF endpoints would transmit on that address.
-    if (f.deviceId < HUB_DEVICE_ID_FLOOR) {
+    // such a fixture, or RF endpoints would transmit on that address. The one
+    // exception is a zone deliberately adopted from a remote (external: true).
+    const bool valid = f.external
+      ? isAdoptableAddress(f.kind, f.deviceId, f.group)
+      : f.deviceId >= HUB_DEVICE_ID_FLOOR;
+    if (!valid) {
       fixtureList.pop_back();
     }
   }

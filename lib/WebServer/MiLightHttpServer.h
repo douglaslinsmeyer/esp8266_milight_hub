@@ -120,6 +120,7 @@ protected:
   void bindLightHubRoutes();
   void handleListFixtures();  // no RequestContext: streams its own chunked response
   void handleCreateFixture(RequestContext& request);
+  void handleAdoptFixture(RequestContext& request, const char* aliasName);
   void handleGetFixture(RequestContext& request);
   void handleUpdateFixture(RequestContext& request);
   void handleFixtureState(RequestContext& request);

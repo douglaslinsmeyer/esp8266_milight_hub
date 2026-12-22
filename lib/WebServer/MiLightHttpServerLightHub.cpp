@@ -2,6 +2,7 @@
 #include <MiLightHttpServer.h>
 #include <LightHubStorage.h>
 #include <MiLightRemoteConfig.h>
+#include <MiLightCommands.h>
 
 using namespace std::placeholders;
 
@@ -79,6 +80,24 @@ void MiLightHttpServer::lightHubDeleteAliasByName(const char* name) {
   }
 }
 
+// True if a command body would pair or unpair. Checked before sending to external
+// fixtures, whose pairing belongs to a physical remote.
+static bool isPairingCommand(JsonVariantConst command) {
+  const char* name = command.is<JsonObjectConst>()
+    ? command[GroupStateFieldNames::COMMAND].as<const char*>()
+    : command.as<const char*>();
+  return name != nullptr
+    && (strcmp(name, MiLightCommandNames::PAIR) == 0 || strcmp(name, MiLightCommandNames::UNPAIR) == 0);
+}
+
+static bool containsPairingCommand(JsonObjectConst body) {
+  if (isPairingCommand(body[GroupStateFieldNames::COMMAND])) return true;
+  for (JsonVariantConst command : body[GroupStateFieldNames::COMMANDS].as<JsonArrayConst>()) {
+    if (isPairingCommand(command)) return true;
+  }
+  return false;
+}
+
 void MiLightHttpServer::lightHubWriteError(RequestContext& request, LightHub::Result result) {
   request.response.setCode(result == LightHub::Result::NOT_FOUND ? 404 : 400);
   request.response.json[F("error")] = LightHub::resultToString(result);
@@ -92,6 +111,7 @@ void MiLightHttpServer::lightHubFixtureJson(const LightHub::Fixture& f, JsonObje
   out[F("device_id")] = f.deviceId;
   out[F("group")] = f.group;
   out[F("status")] = (f.status == LightHub::FixtureStatus::PAIRED) ? "paired" : "unpaired";
+  out[F("external")] = f.external;
   out[F("group_count")] = lightHubRegistry.groupCountForFixture(f.id);
 }
 
@@ -130,8 +150,50 @@ void MiLightHttpServer::handleListFixtures() {
   client.stop();
 }
 
+// POST /fixtures {"adopt_alias":"<alias>"}: list an existing remote zone as a fixture.
+// Sends no RF and leaves the alias (and so the HA entity) exactly as it was.
+void MiLightHttpServer::handleAdoptFixture(RequestContext& request, const char* aliasName) {
+  if (aliasName == nullptr) {
+    request.response.setCode(400);
+    request.response.json[F("error")] = F("invalid alias");
+    return;
+  }
+  auto it = settings.groupIdAliases.find(String(aliasName));
+  if (it == settings.groupIdAliases.end()) {
+    request.response.setCode(404);
+    request.response.json[F("error")] = F("alias not found");
+    return;
+  }
+  const BulbId& bulbId = it->second.bulbId;
+  const MiLightRemoteConfig* config = MiLightRemoteConfig::fromType(
+    LightHub::kindToProtocol(LightHub::Kind::RGB_CCT));
+  if (config == nullptr || bulbId.deviceType != config->type) {
+    lightHubWriteError(request, LightHub::Result::INVALID_ADDRESS);
+    return;
+  }
+
+  LightHub::Fixture* fixture = nullptr;
+  const LightHub::Result result = lightHubRegistry.adoptFixture(
+    aliasName, LightHub::Kind::RGB_CCT, bulbId.deviceId, bulbId.groupId, &fixture);
+  if (result != LightHub::Result::OK) {
+    lightHubWriteError(request, result);
+    return;
+  }
+  if (!LightHub::saveRegistry(lightHubRegistry)) {
+    lightHubRegistry.deleteFixture(fixture->id);
+    request.response.setCode(500);
+    request.response.json[F("error")] = F("failed to persist fixture");
+    return;
+  }
+  lightHubFixtureJson(*fixture, request.response.json.to<JsonObject>());
+}
+
 void MiLightHttpServer::handleCreateFixture(RequestContext& request) {
   JsonObject body = request.getJsonBody().as<JsonObject>();
+  if (!body.isNull() && body.containsKey(F("adopt_alias"))) {
+    handleAdoptFixture(request, body[F("adopt_alias")].as<const char*>());
+    return;
+  }
   if (body.isNull() || !body.containsKey(F("name"))) {
     request.response.setCode(400);
     request.response.json[F("error")] = F("must specify name");
@@ -216,6 +278,11 @@ void MiLightHttpServer::handleUpdateFixture(RequestContext& request) {
     lightHubFixtureJson(*fixture, request.response.json.to<JsonObject>());
     return;  // rename to self: no-op
   }
+  if (fixture->external) {
+    request.response.setCode(409);
+    request.response.json[F("error")] = F("external fixture: rename its alias instead");
+    return;
+  }
   if (!lightHubFixtureNameAvailable(newName)) {
     request.response.setCode(400);
     request.response.json[F("error")] = F("name already in use");
@@ -281,6 +348,11 @@ void MiLightHttpServer::handleFixtureState(RequestContext& request) {
     request.response.json[F("error")] = F("must send a command body");
     return;
   }
+  if (fixture->external && containsPairingCommand(body)) {
+    request.response.setCode(409);
+    request.response.json[F("error")] = F("external fixture: pairing belongs to its remote");
+    return;
+  }
   milightClient->prepare(config, fixture->deviceId, fixture->group);
   handleRequest(body);
 
@@ -294,6 +366,12 @@ void MiLightHttpServer::handlePairFixture(RequestContext& request) {
   if (!lightHubResolveFixture(request, &fixture, &config)) return;
 
   JsonObject body = request.getJsonBody().as<JsonObject>();
+  if (fixture->external) {
+    request.response.setCode(409);
+    request.response.json[F("error")] = F("external fixture: pairing belongs to its remote");
+    return;
+  }
+
   long durationMs = body.isNull() ? 3000 : (body[F("duration_ms")] | 3000);
   if (durationMs < 500) durationMs = 500;
   if (durationMs > 10000) durationMs = 10000;
@@ -357,7 +435,8 @@ void MiLightHttpServer::handleDeleteFixture(RequestContext& request) {
   if (!lightHubResolveFixture(request, &fixture, &config)) return;
 
   JsonObject body = request.getJsonBody().as<JsonObject>();
-  const bool rfUnpair = body.isNull() ? true : (body[F("rf_unpair")] | true);
+  // external fixtures are only delisted: no RF, and the alias (HA entity) stays
+  const bool rfUnpair = !fixture->external && (body.isNull() ? true : (body[F("rf_unpair")] | true));
   long durationMs = body.isNull() ? 3000 : (body[F("duration_ms")] | 3000);
   if (durationMs < 500) durationMs = 500;
   if (durationMs > 10000) durationMs = 10000;
@@ -375,10 +454,15 @@ void MiLightHttpServer::handleDeleteFixture(RequestContext& request) {
     milightClient->clearRepeatsOverride();
   }
 
-  lightHubDeleteAliasByName(fixture->name);
+  const bool external = fixture->external;
+  if (!external) {
+    lightHubDeleteAliasByName(fixture->name);
+  }
   lightHubRegistry.deleteFixture(fixture->id);  // also strips it from every group
   const bool registryOk = LightHub::saveRegistry(lightHubRegistry);
-  saveSettings();  // persists alias deletion regardless, keeping the alias store in sync with RAM state
+  if (!external) {
+    saveSettings();  // persists alias deletion regardless, keeping the alias store in sync with RAM state
+  }
 
   if (!registryOk) {
     request.response.setCode(500);
@@ -538,6 +622,16 @@ void MiLightHttpServer::handleGroupState(RequestContext& request) {
     request.response.setCode(400);
     request.response.json[F("error")] = F("must send a command body");
     return;
+  }
+  if (containsPairingCommand(body)) {
+    for (uint16_t fid : group->fixtureIds) {
+      const LightHub::Fixture* fixture = lightHubRegistry.findFixture(fid);
+      if (fixture != nullptr && fixture->external) {
+        request.response.setCode(409);
+        request.response.json[F("error")] = F("group has an external fixture: pairing belongs to its remote");
+        return;
+      }
+    }
   }
   size_t sent = 0;
   for (uint16_t fid : group->fixtureIds) {

@@ -11,7 +11,9 @@ enum class Result : uint8_t {
   NAME_TAKEN,
   INVALID_NAME,
   NOT_FOUND,
-  INVALID_KIND
+  INVALID_KIND,
+  INVALID_ADDRESS,
+  ALREADY_ADOPTED
 };
 
 const char* resultToString(Result r);
@@ -22,6 +24,8 @@ class Registry {
 
   // fixtures (Task 2)
   Result createFixture(const char* name, Kind kind, Fixture** out = nullptr);
+  // adds an existing remote zone as an external fixture, keeping its RF address
+  Result adoptFixture(const char* name, Kind kind, uint16_t deviceId, uint8_t group, Fixture** out = nullptr);
   Result renameFixture(uint16_t fixtureId, const char* newName);
   Result deleteFixture(uint16_t fixtureId);  // also removes it from every group
   Fixture* findFixture(uint16_t fixtureId);
@@ -52,6 +56,7 @@ class Registry {
   uint16_t nextFixtureId;
   uint16_t nextGroupId;
 
+  static bool isAdoptableAddress(Kind kind, uint16_t deviceId, uint8_t group);
   uint16_t allocateDeviceId();
   static void copyStr(char* dst, const char* src, size_t cap);
 };

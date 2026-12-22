@@ -69,6 +69,37 @@ void test_fixture_name_lookup() {
   TEST_ASSERT_FALSE(r.fixtureNameInUse("post_2"));
 }
 
+void test_adopt_remote_zone() {
+  Registry r;
+  Fixture* a = nullptr;
+  Fixture* b = nullptr;
+  TEST_ASSERT_EQUAL(Result::OK, r.adoptFixture("patio_a", Kind::RGB_CCT, 0x13CD, 1, &a));
+  TEST_ASSERT_EQUAL(Result::OK, r.adoptFixture("trees_b", Kind::RGB_CCT, 0x13CD, 8, &b));
+  TEST_ASSERT_TRUE(a->external);
+  TEST_ASSERT_EQUAL(FixtureStatus::PAIRED, a->status);
+  TEST_ASSERT_EQUAL_HEX16(0x13CD, b->deviceId);
+  TEST_ASSERT_EQUAL(8, b->group);
+  // adopting must not disturb the hub's own allocator
+  Fixture* own = nullptr;
+  r.createFixture("own_light", Kind::RGB_CCT, &own);
+  TEST_ASSERT_EQUAL_HEX16(0x2000, own->deviceId);
+  TEST_ASSERT_FALSE(own->external);
+}
+
+void test_adopt_validation() {
+  Registry r;
+  TEST_ASSERT_EQUAL(Result::INVALID_ADDRESS, r.adoptFixture("all_zones", Kind::RGB_CCT, 0x13CD, 0));
+  TEST_ASSERT_EQUAL(Result::INVALID_ADDRESS, r.adoptFixture("zone_9", Kind::RGB_CCT, 0x13CD, 9));
+  TEST_ASSERT_EQUAL(Result::INVALID_ADDRESS, r.adoptFixture("hub_owned", Kind::RGB_CCT, 0x2000, 1));
+  TEST_ASSERT_EQUAL(Result::INVALID_ADDRESS, r.adoptFixture("no_device", Kind::RGB_CCT, 0, 1));
+  TEST_ASSERT_EQUAL(Result::INVALID_ADDRESS, r.adoptFixture("wrong_kind", Kind::RGBW, 0x13CD, 1));
+  TEST_ASSERT_EQUAL(Result::INVALID_NAME, r.adoptFixture("Patio A", Kind::RGB_CCT, 0x13CD, 1));
+  TEST_ASSERT_EQUAL(0, r.fixtures().size());
+  TEST_ASSERT_EQUAL(Result::OK, r.adoptFixture("patio_a", Kind::RGB_CCT, 0x13CD, 1));
+  TEST_ASSERT_EQUAL(Result::ALREADY_ADOPTED, r.adoptFixture("patio_a", Kind::RGB_CCT, 0x13CD, 1));
+  TEST_ASSERT_EQUAL(Result::NAME_TAKEN, r.adoptFixture("patio_a", Kind::RGB_CCT, 0x13CD, 2));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
   RUN_TEST(test_allocator_one_device_id_per_fixture);
@@ -78,5 +109,7 @@ int main(int, char**) {
   RUN_TEST(test_rename_fixture);
   RUN_TEST(test_not_found_paths);
   RUN_TEST(test_fixture_name_lookup);
+  RUN_TEST(test_adopt_remote_zone);
+  RUN_TEST(test_adopt_validation);
   return UNITY_END();
 }

@@ -128,6 +128,32 @@ void test_sub_floor_fixture_skipped_on_load() {
   TEST_ASSERT_EQUAL_HEX16(0x2000, nf->deviceId);   // floor reused; sub-floor device id not honored
 }
 
+void test_external_fixture_round_trip() {
+  Registry r;
+  Fixture* f = nullptr;
+  r.adoptFixture("patio_a", Kind::RGB_CCT, 0x13CD, 3, &f);
+  DynamicJsonDocument doc(4096);
+  r.toJson(doc);
+
+  Registry r2;
+  TEST_ASSERT_TRUE(r2.fromJson(doc.as<JsonVariantConst>()));
+  Fixture* loaded = r2.findFixture(f->id);
+  TEST_ASSERT_NOT_NULL(loaded);
+  TEST_ASSERT_TRUE(loaded->external);
+  TEST_ASSERT_EQUAL_HEX16(0x13CD, loaded->deviceId);
+  TEST_ASSERT_EQUAL(3, loaded->group);
+}
+
+void test_external_fixture_with_bad_address_skipped_on_load() {
+  DynamicJsonDocument doc(4096);
+  JsonObject all = doc["fixtures"].createNestedObject();
+  all["id"] = 1; all["name"] = "all_zones"; all["kind"] = "rgb_cct";
+  all["device_id"] = 0x13CD; all["group"] = 0; all["external"] = true;
+  Registry r;
+  TEST_ASSERT_TRUE(r.fromJson(doc.as<JsonVariantConst>()));
+  TEST_ASSERT_NULL(r.findFixture(1));
+}
+
 void test_duplicate_membership_deduped_on_load() {
   DynamicJsonDocument doc(4096);
   doc["version"] = 2;
@@ -185,6 +211,8 @@ int main(int, char**) {
   RUN_TEST(test_from_json_clears_previous_state);
   RUN_TEST(test_sub_floor_fixture_skipped_on_load);
   RUN_TEST(test_duplicate_membership_deduped_on_load);
+  RUN_TEST(test_external_fixture_round_trip);
+  RUN_TEST(test_external_fixture_with_bad_address_skipped_on_load);
   RUN_TEST(test_rgb_kind_round_trips);
   return UNITY_END();
 }

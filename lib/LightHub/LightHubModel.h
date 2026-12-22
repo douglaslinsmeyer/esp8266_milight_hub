@@ -26,9 +26,12 @@ struct Fixture {
   uint16_t id;
   char name[MAX_NAME_LEN + 1];
   Kind kind;
-  uint16_t deviceId;   // this fixture's own device ID (>= HUB_DEVICE_ID_FLOOR)
-  uint8_t group;       // fixtureGroup(kind), stored for convenience
+  uint16_t deviceId;   // this fixture's own device ID (>= HUB_DEVICE_ID_FLOOR unless external)
+  uint8_t group;       // fixtureGroup(kind), or the remote's zone (1-8) when external
   FixtureStatus status;
+  // A zone adopted from a physical remote. The remote owns the pairing, so the hub
+  // may control it but must never pair, unpair or rename it, or delete its alias.
+  bool external = false;
 };
 
 struct DeviceGroup {
